@@ -361,61 +361,52 @@ export default function CheckoutPage() {
     );
   }, [policyAccepted, selectedAddressId, shippingDetails]);
 
+  const applyFallbackCoupon = (code) => {
+    const fallback = FALLBACK_COUPONS[code];
+    if (fallback) {
+      if (subtotal < fallback.minimum_amount) {
+        setCouponError(`This coupon requires a minimum subtotal of ${formatPrice(fallback.minimum_amount)}`);
+        setAppliedCoupon(null);
+      } else {
+        setAppliedCoupon(fallback);
+        setCouponError(null);
+      }
+      return true;
+    }
+    return false;
+  };
+
   const handleApplyCoupon = async (e) => {
     e.preventDefault();
     if (!couponCode.trim()) return;
 
+    const normalizedCode = couponCode.toUpperCase().trim();
     setCouponLoading(true);
     setCouponError(null);
 
     try {
-      // Try to query Supabase coupons table
-      const { data, error } = await supabase
-        .from("coupons")
-        .select("*")
-        .eq("code", couponCode.toUpperCase().trim())
-        .eq("is_active", true)
-        .maybeSingle();
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: normalizedCode, subtotal }),
+      });
 
-      if (error) throw error;
+      const result = await res.json();
 
-      if (data) {
-        // Validate minimum amount
-        if (subtotal < data.minimum_amount) {
-          setCouponError(`This coupon requires a minimum subtotal of ${formatPrice(data.minimum_amount)}`);
-          setAppliedCoupon(null);
-        } else {
-          setAppliedCoupon(data);
-          setCouponError(null);
-        }
+      if (res.ok && result.valid && result.coupon) {
+        setAppliedCoupon(result.coupon);
+        setCouponError(null);
+      } else if (res.ok && result.error === "Invalid or expired coupon code" && applyFallbackCoupon(normalizedCode)) {
+        // Fallback code matched
+      } else if (!res.ok && applyFallbackCoupon(normalizedCode)) {
+        // Server error fallback
       } else {
-        // Fallback to client-side predefined codes
-        const fallback = FALLBACK_COUPONS[couponCode.toUpperCase().trim()];
-        if (fallback) {
-          if (subtotal < fallback.minimum_amount) {
-            setCouponError(`This coupon requires a minimum subtotal of ${formatPrice(fallback.minimum_amount)}`);
-            setAppliedCoupon(null);
-          } else {
-            setAppliedCoupon(fallback);
-            setCouponError(null);
-          }
-        } else {
-          setCouponError("Invalid or expired coupon code");
-          setAppliedCoupon(null);
-        }
+        setCouponError(result.error || "Invalid or expired coupon code");
+        setAppliedCoupon(null);
       }
     } catch (err) {
-      console.warn("Coupon database check failed, attempting local fallback:", err);
-      const fallback = FALLBACK_COUPONS[couponCode.toUpperCase().trim()];
-      if (fallback) {
-        if (subtotal < fallback.minimum_amount) {
-          setCouponError(`This coupon requires a minimum subtotal of ${formatPrice(fallback.minimum_amount)}`);
-          setAppliedCoupon(null);
-        } else {
-          setAppliedCoupon(fallback);
-          setCouponError(null);
-        }
-      } else {
+      console.warn("Coupon validation failed, attempting local fallback:", err);
+      if (!applyFallbackCoupon(normalizedCode)) {
         setCouponError("Invalid or expired coupon code");
         setAppliedCoupon(null);
       }
@@ -536,6 +527,23 @@ export default function CheckoutPage() {
 
       // 2. Insert Order
       if (user) {
+        // Re-validate DB coupon usage limit & expiry right before order insertion
+        if (appliedCoupon?.id) {
+          const valRes = await fetch("/api/coupons/validate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: appliedCoupon.code, subtotal }),
+          });
+          if (valRes.ok) {
+            const valData = await valRes.json();
+            if (!valData.valid) {
+              setAppliedCoupon(null);
+              setCouponError(valData.error || "Coupon is no longer valid");
+              throw new Error(valData.error || "Coupon is no longer valid. Please review your order total.");
+            }
+          }
+        }
+
         const { data: dbOrder, error: orderErr } = await supabase
           .from("orders")
           .insert({

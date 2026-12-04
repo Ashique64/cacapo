@@ -20,6 +20,7 @@ import {
 
 export default function AdminCouponsDesk() {
   const [coupons, setCoupons] = useState([]);
+  const [couponStats, setCouponStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -63,13 +64,17 @@ export default function AdminCouponsDesk() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: dbError } = await supabase
-        .from("coupons")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [couponsRes, statsRes] = await Promise.all([
+        supabase
+          .from("coupons")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        fetch("/api/admin/coupons/stats").then((r) => (r.ok ? r.json() : { stats: {} })).catch(() => ({ stats: {} })),
+      ]);
 
-      if (dbError) throw dbError;
-      setCoupons(data || []);
+      if (couponsRes.error) throw couponsRes.error;
+      setCoupons(couponsRes.data || []);
+      setCouponStats(statsRes.stats || {});
     } catch (err) {
       console.error("Failed to load coupons:", err);
       setError(err.message || "Could not retrieve coupons from database.");
@@ -313,7 +318,7 @@ export default function AdminCouponsDesk() {
                 <th className="p-4">Coupon Code</th>
                 <th className="p-4">Discount details</th>
                 <th className="p-4">Constraints</th>
-                <th className="p-4">Usage Limit</th>
+                <th className="p-4">Usage / Limit</th>
                 <th className="p-4">Validity Expires</th>
                 <th className="p-4 text-center w-24">Actions</th>
               </tr>
@@ -384,9 +389,42 @@ export default function AdminCouponsDesk() {
                       )}
                     </td>
 
-                    {/* Usage limit */}
-                    <td className="p-4 font-bold text-zinc-400 font-mono">
-                      {coupon.usage_limit || "Unlimited"}
+                    {/* Usage / limit */}
+                    <td className="p-4 font-mono space-y-1">
+                      {(() => {
+                        const st = couponStats[coupon.id] || {
+                          confirmed_used: 0,
+                          pending_window_used: 0,
+                          active_used: 0,
+                          reverted_count: 0,
+                        };
+                        const limitLabel = coupon.usage_limit ? coupon.usage_limit : "∞";
+                        return (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-extrabold text-white text-[13px]">
+                                {st.confirmed_used}
+                              </span>
+                              <span className="text-[10px] text-zinc-400 font-sans uppercase tracking-wider">
+                                Confirmed (&gt;7d)
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-zinc-400">
+                              Quota: <span className="text-zinc-200 font-bold">{st.active_used}</span> / {limitLabel}
+                              {st.pending_window_used > 0 && (
+                                <span className="text-amber-400 ml-1.5 font-sans">
+                                  ({st.pending_window_used} in 7d window)
+                                </span>
+                              )}
+                            </div>
+                            {st.reverted_count > 0 && (
+                              <div className="text-[9px] text-zinc-500 font-sans">
+                                {st.reverted_count} reverted (cancelled/returned)
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
 
                     {/* Expiry */}
