@@ -49,13 +49,22 @@ export async function signInWithGoogleFirebase() {
     return { idToken, user: result.user };
   } catch (err) {
     if (
+      err?.code === "auth/popup-closed-by-user" ||
+      err?.code === "auth/cancelled-popup-request"
+    ) {
+      return { cancelled: true };
+    }
+    if (
       err?.code === "auth/popup-blocked" ||
       err?.code === "auth/operation-not-supported-in-this-environment"
     ) {
       await signInWithRedirect(auth, provider);
       return { redirected: true };
     }
-    throw err;
+    if (err?.code === "auth/network-request-failed") {
+      throw new Error("Network error. Please check your internet connection and try again.");
+    }
+    throw new Error("Could not complete Google sign-in. Please try again.");
   }
 }
 

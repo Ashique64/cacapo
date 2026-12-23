@@ -30,13 +30,25 @@ export const useAuthStore = create((set, get) => ({
   initialize: () => {
     set({ loading: true });
     
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      set({ session, user: session?.user ?? null, loading: false });
-      if (typeof window !== "undefined") {
-        if (session) {
+    // Get initial session and verify user still exists on server (catches admin deletions)
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (session) {
+        const { data: userData, error: userErr } = await supabase.auth.getUser();
+        if (userErr || !userData?.user) {
+          await supabase.auth.signOut().catch(() => {});
+          set({ session: null, user: null, loading: false });
+          if (typeof window !== "undefined") {
+            document.cookie = `sb-access-token=; path=/; max-age=0; SameSite=Lax; Secure`;
+          }
+          return;
+        }
+        set({ session, user: userData.user, loading: false });
+        if (typeof window !== "undefined") {
           document.cookie = `sb-access-token=${session.access_token}; path=/; max-age=${3600 * 24 * 7}; SameSite=Lax; Secure`;
-        } else {
+        }
+      } else {
+        set({ session: null, user: null, loading: false });
+        if (typeof window !== "undefined") {
           document.cookie = `sb-access-token=; path=/; max-age=0; SameSite=Lax; Secure`;
         }
       }
@@ -87,6 +99,10 @@ export const useAuthStore = create((set, get) => ({
     set({ loading: true });
     try {
       const result = await signInWithGoogleFirebase();
+      if (result?.cancelled) {
+        set({ loading: false });
+        return { cancelled: true, error: null };
+      }
       if (result?.redirected) {
         return { redirected: true, error: null };
       }
