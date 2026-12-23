@@ -436,7 +436,7 @@ function LoginContent() {
                   type="button"
                   onClick={handleGoogleLogin}
                   disabled={googleLoading || submitting}
-                  className="w-full py-3 px-4 border border-card-border bg-white hover:bg-[#f9f8f6] text-foreground text-xs font-bold tracking-widest uppercase transition-all duration-200 flex items-center justify-center gap-3 rounded-none cursor-pointer disabled:opacity-50"
+                  className="w-full py-3 px-4 border border-card-border bg-white hover:bg-[#f9f8f6] hover:border-foreground text-foreground text-xs font-bold tracking-widest uppercase transition-all duration-200 flex items-center justify-center gap-3 rounded-none cursor-pointer disabled:opacity-50 shadow-xs"
                 >
                   {googleLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin text-accent" />
