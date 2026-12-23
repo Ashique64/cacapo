@@ -1,43 +1,88 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { getApps, initializeApp, cert } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { createClient } from "@supabase/supabase-js";
 
-function getFirebaseAdminApp() {
-  const existingApps = getApps();
-  if (existingApps.length > 0) return existingApps[0];
+const FIREBASE_PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "cacapo-a7070";
+const GOOGLE_CERTS_URL =
+  "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 
-  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (serviceAccountJson) {
-    const parsed = JSON.parse(serviceAccountJson);
-    return initializeApp({
-      credential: cert(parsed),
-    });
+let cachedCerts = null;
+let cachedCertsExpiresAt = 0;
+
+async function getGooglePublicCerts() {
+  if (cachedCerts && Date.now() < cachedCertsExpiresAt) {
+    return cachedCerts;
   }
 
-  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-
-  if (!projectId || !clientEmail || !privateKey) {
-    throw new Error(
-      "Missing Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_CLIENT_EMAIL/FIREBASE_PRIVATE_KEY)."
-    );
+  const res = await fetch(GOOGLE_CERTS_URL, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error("Failed to fetch Google public certificates");
   }
 
-  return initializeApp({
-    credential: cert({
-      projectId,
-      clientEmail,
-      privateKey,
-    }),
-  });
+  const cacheControl = res.headers.get("cache-control") || "";
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeSec = maxAgeMatch ? parseInt(maxAgeMatch[1], 10) : 3600;
+
+  cachedCerts = await res.json();
+  cachedCertsExpiresAt = Date.now() + maxAgeSec * 1000;
+  return cachedCerts;
+}
+
+function decodeBase64Url(str) {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/");
+  return Buffer.from(padded, "base64");
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const parts = String(idToken).split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid Firebase ID token format");
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = JSON.parse(decodeBase64Url(headerB64).toString("utf8"));
+  const payload = JSON.parse(decodeBase64Url(payloadB64).toString("utf8"));
+
+  if (header.alg !== "RS256" || !header.kid) {
+    throw new Error("Unsupported Firebase token algorithm");
+  }
+
+  const certs = await getGooglePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error("Unknown Firebase token signing key");
+  }
+
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+
+  const isValidSignature = verifier.verify(certPem, decodeBase64Url(signatureB64));
+  if (!isValidSignature) {
+    throw new Error("Invalid Firebase token signature");
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.exp || payload.exp <= nowSec) {
+    throw new Error("Firebase token has expired");
+  }
+  if (payload.aud !== FIREBASE_PROJECT_ID) {
+    throw new Error("Firebase token audience mismatch");
+  }
+  if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
+    throw new Error("Firebase token issuer mismatch");
+  }
+  if (!payload.sub) {
+    throw new Error("Firebase token missing subject");
+  }
+
+  return payload;
 }
 
 /**
  * POST /api/auth/firebase-sync
- * Verifies a Firebase ID Token, ensures a matching Supabase Auth user exists,
- * and returns a real Supabase session ({ access_token, refresh_token }).
+ * Verifies a Firebase ID Token using Google's public x509 certs,
+ * ensures a matching Supabase Auth user exists, and returns a real Supabase session.
  */
 export async function POST(request) {
   try {
@@ -46,8 +91,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Missing Firebase idToken" }, { status: 400 });
     }
 
-    const fbApp = getFirebaseAdminApp();
-    const decoded = await getAuth(fbApp).verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
 
     const email = decoded.email?.toLowerCase()?.trim();
     if (!email) {
@@ -75,7 +119,7 @@ export async function POST(request) {
       user_metadata: {
         full_name: fullName,
         avatar_url: avatarUrl,
-        firebase_uid: decoded.uid,
+        firebase_uid: decoded.sub,
         provider: "google",
       },
     });
