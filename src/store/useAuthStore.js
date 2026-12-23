@@ -1,5 +1,26 @@
 import { create } from "zustand";
 import { supabase } from "@/lib/supabase";
+import { signInWithGoogleFirebase, consumeGoogleRedirectResult } from "@/lib/firebase";
+
+async function syncFirebaseTokenToSupabase(idToken) {
+  const res = await fetch("/api/auth/firebase-sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idToken }),
+  });
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || !payload.session) {
+    throw new Error(payload.error || "Failed to sync Google account");
+  }
+
+  const { data, error } = await supabase.auth.setSession({
+    access_token: payload.session.access_token,
+    refresh_token: payload.session.refresh_token,
+  });
+  if (error) throw error;
+  return data;
+}
 
 export const useAuthStore = create((set, get) => ({
   user: null,
@@ -60,6 +81,36 @@ export const useAuthStore = create((set, get) => ({
     });
     set({ loading: false });
     return { data, error };
+  },
+
+  signInWithGoogle: async () => {
+    set({ loading: true });
+    try {
+      const result = await signInWithGoogleFirebase();
+      if (result?.redirected) {
+        return { redirected: true, error: null };
+      }
+      const data = await syncFirebaseTokenToSupabase(result.idToken);
+      set({ session: data.session, user: data.user ?? data.session?.user ?? null, loading: false });
+      return { data, error: null };
+    } catch (error) {
+      set({ loading: false });
+      return { data: null, error };
+    }
+  },
+
+  completeGoogleRedirect: async () => {
+    try {
+      const result = await consumeGoogleRedirectResult();
+      if (!result?.idToken) return { data: null, error: null };
+      set({ loading: true });
+      const data = await syncFirebaseTokenToSupabase(result.idToken);
+      set({ session: data.session, user: data.user ?? data.session?.user ?? null, loading: false });
+      return { data, error: null };
+    } catch (error) {
+      set({ loading: false });
+      return { data: null, error };
+    }
   },
 
   signOut: async () => {

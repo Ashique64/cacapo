@@ -21,6 +21,8 @@ function LoginContent() {
   const loading = useAuthStore((state) => state.loading);
   const signIn = useAuthStore((state) => state.signIn);
   const signUp = useAuthStore((state) => state.signUp);
+  const signInWithGoogle = useAuthStore((state) => state.signInWithGoogle);
+  const completeGoogleRedirect = useAuthStore((state) => state.completeGoogleRedirect);
 
   const tabParam = searchParams.get("tab");
   const urlError = searchParams.get("error");
@@ -31,14 +33,12 @@ function LoginContent() {
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
   
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState(urlError ? decodeURIComponent(urlError) : null);
   const [successMessage, setSuccessMessage] = useState(urlMessage ? decodeURIComponent(urlMessage) : null);
   const [verificationSent, setVerificationSent] = useState(false);
@@ -77,6 +77,29 @@ function LoginContent() {
     }, 1000);
     return () => clearInterval(timer);
   }, [lockoutTime]);
+
+  useEffect(() => {
+    completeGoogleRedirect().then(({ error: redirErr }) => {
+      if (redirErr) {
+        setError(redirErr.message || "Google sign-in failed.");
+      }
+    });
+  }, [completeGoogleRedirect]);
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const { error: googleErr } = await signInWithGoogle();
+      if (googleErr) {
+        setError(googleErr.message || "Google sign-in failed. Please try again.");
+      }
+    } catch (err) {
+      setError(err.message || "Google sign-in failed.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   // If user is already logged in, redirect away
   useEffect(() => {
@@ -184,14 +207,6 @@ function LoginContent() {
         setError("Full Name is required");
         return;
       }
-      if (!phone.trim()) {
-        setError("Phone Number is required");
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError("Passwords do not match");
-        return;
-      }
     }
 
     setSubmitting(true);
@@ -239,8 +254,7 @@ function LoginContent() {
           email, 
           password, 
           {
-            full_name: fullName.trim(),
-            phone: phone.trim()
+            full_name: fullName.trim()
           },
           emailRedirectTo
         );
@@ -368,7 +382,6 @@ function LoginContent() {
                 setVerificationSent(false);
                 setAuthTab("signin");
                 setPassword("");
-                setConfirmPassword("");
                 setError(null);
               }}
               className="w-full py-3.5 bg-foreground hover:bg-accent text-background text-xs font-bold tracking-widest uppercase transition-all duration-300 rounded-none border border-foreground hover:border-accent"
@@ -387,9 +400,7 @@ function LoginContent() {
                     setAuthTab("signin");
                     setError(null);
                     setPassword("");
-                    setConfirmPassword("");
                     setShowPassword(false);
-                    setShowConfirmPassword(false);
                   }}
                   className={`w-1/2 py-3 text-center uppercase border-b transition-all duration-300 ${
                     authTab === "signin" 
@@ -405,9 +416,7 @@ function LoginContent() {
                     setAuthTab("signup");
                     setError(null);
                     setPassword("");
-                    setConfirmPassword("");
                     setShowPassword(false);
-                    setShowConfirmPassword(false);
                   }}
                   className={`w-1/2 py-3 text-center uppercase border-b transition-all duration-300 ${
                     authTab === "signup" 
@@ -417,6 +426,38 @@ function LoginContent() {
                 >
                   Create Account
                 </button>
+              </div>
+            )}
+
+            {/* 1-Tap Google Sign-In */}
+            {authTab !== "forgot" && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  disabled={googleLoading || submitting}
+                  className="w-full py-3 px-4 border border-card-border bg-white hover:bg-[#f9f8f6] text-foreground text-xs font-bold tracking-widest uppercase transition-all duration-200 flex items-center justify-center gap-3 rounded-none cursor-pointer disabled:opacity-50"
+                >
+                  {googleLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-accent" />
+                  ) : (
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                    </svg>
+                  )}
+                  <span>{googleLoading ? "Connecting..." : "Continue with Google"}</span>
+                </button>
+
+                <div className="flex items-center gap-3">
+                  <div className="h-px flex-1 bg-card-border" />
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-muted-text">
+                    OR
+                  </span>
+                  <div className="h-px flex-1 bg-card-border" />
+                </div>
               </div>
             )}
 
@@ -435,35 +476,19 @@ function LoginContent() {
               )}
 
               {authTab === "signup" && (
-                <>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-text">
-                      Full Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="custom-input text-xs tracking-wider py-2.5 px-3"
-                      placeholder="e.g. Jane Doe"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-text">
-                      Phone Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="custom-input text-xs tracking-wider py-2.5 px-3"
-                      placeholder="e.g. +91 62386 76820"
-                    />
-                  </div>
-                </>
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-text">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="custom-input text-xs tracking-wider py-2.5 px-3"
+                    placeholder="e.g. Jane Doe"
+                  />
+                </div>
               )}
 
               {/* Email field */}
@@ -522,32 +547,6 @@ function LoginContent() {
                       </button>
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* Confirm Password field - shown in sign up */}
-              {authTab === "signup" && (
-                <div className="space-y-1.5">
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-text">
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showConfirmPassword ? "text" : "password"}
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="custom-input text-xs tracking-wider py-2.5 px-3 pr-10"
-                      placeholder="Re-enter password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-text hover:text-foreground transition-colors p-1 bg-transparent border-none"
-                    >
-                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
                 </div>
               )}
 

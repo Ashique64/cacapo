@@ -49,15 +49,8 @@ export default function CheckoutPage() {
   const clearCart = useCartStore((state) => state.clearCart);
   const user = useAuthStore((state) => state.user);
   const authLoading = useAuthStore((state) => state.loading);
-  const signIn = useAuthStore((state) => state.signIn);
-  const signUp = useAuthStore((state) => state.signUp);
-
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (mounted && !authLoading && !user) {
-      router.push("/login?redirect=/checkout");
-    }
-  }, [mounted, authLoading, user, router]);
+  const signInWithGoogle = useAuthStore((state) => state.signInWithGoogle);
+  const [guestGoogleLoading, setGuestGoogleLoading] = useState(false);
 
   // Track Meta Pixel InitiateCheckout
   useEffect(() => {
@@ -86,6 +79,7 @@ export default function CheckoutPage() {
   // Shipping Form State
   const [shippingDetails, setShippingDetails] = useState({
     fullName: "",
+    email: "",
     phone: "",
     addressLine1: "",
     addressLine2: "",
@@ -168,6 +162,7 @@ export default function CheckoutPage() {
   function populateFormFromAddress(addr) {
     setShippingDetails({
       fullName: addr.full_name || "",
+      email: addr.email || user?.email || "",
       phone: addr.phone || "",
       addressLine1: addr.address_line1 || "",
       addressLine2: addr.address_line2 || "",
@@ -203,10 +198,15 @@ export default function CheckoutPage() {
     }
   }
 
-  // Fetch addresses when mounted & logged in
+  // Fetch addresses when mounted & logged in, or prefill email/name from user
   useEffect(() => {
     if (mounted && user) {
       const timer = setTimeout(() => {
+        setShippingDetails((prev) => ({
+          ...prev,
+          email: prev.email || user.email || "",
+          fullName: prev.fullName || user.user_metadata?.full_name || "",
+        }));
         fetchUserAddresses();
       }, 0);
       return () => clearTimeout(timer);
@@ -233,7 +233,8 @@ export default function CheckoutPage() {
     setSelectedAddressId(id);
     if (id === "new") {
       setShippingDetails({
-        fullName: "",
+        fullName: user?.user_metadata?.full_name || "",
+        email: user?.email || "",
         phone: "",
         addressLine1: "",
         addressLine2: "",
@@ -329,6 +330,12 @@ export default function CheckoutPage() {
   const validateShippingForm = () => {
     const errors = {};
     if (!shippingDetails.fullName.trim()) errors.fullName = "Full name is required";
+    const activeEmail = (shippingDetails.email || user?.email || "").trim();
+    if (!activeEmail) {
+      errors.email = "Email address is required for order updates";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(activeEmail)) {
+      errors.email = "Enter a valid email address";
+    }
     if (!shippingDetails.phone.trim()) {
       errors.phone = "Phone number is required";
     } else if (!/^\+?[0-9\s-]{10,14}$/.test(shippingDetails.phone.trim())) {
@@ -353,13 +360,14 @@ export default function CheckoutPage() {
     if (selectedAddressId && selectedAddressId !== "new") return true;
     return Boolean(
       shippingDetails.fullName.trim() &&
+      (shippingDetails.email.trim() || user?.email) &&
       shippingDetails.phone.trim() &&
       shippingDetails.addressLine1.trim() &&
       shippingDetails.city.trim() &&
       shippingDetails.state.trim() &&
       shippingDetails.pincode.trim()
     );
-  }, [policyAccepted, selectedAddressId, shippingDetails]);
+  }, [policyAccepted, selectedAddressId, shippingDetails, user?.email]);
 
   const applyFallbackCoupon = (code) => {
     const fallback = FALLBACK_COUPONS[code];
@@ -461,6 +469,7 @@ export default function CheckoutPage() {
 
     const finalAddressJson = {
       full_name: addressData.fullName || addressData.full_name,
+      email: (addressData.email || shippingDetails.email || user?.email || "").trim(),
       phone: addressData.phone,
       address_line1: addressData.addressLine1 || addressData.address_line1,
       address_line2: addressData.addressLine2 || addressData.address_line2 || "",
@@ -822,6 +831,71 @@ export default function CheckoutPage() {
           const rzp = new window.Razorpay(rzpOptions);
           rzp.open();
         }
+      } else {
+        // Guest Checkout — place order securely via server-side API
+        const placeRes = await fetch("/api/orders/place", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_id: null,
+            address_id: null,
+            shipping_address: finalAddressJson,
+            order_number: orderNumber,
+            subtotal,
+            discount,
+            shipping_charge: shippingCharge,
+            tax,
+            total_amount: totalAmount,
+            payment_method: paymentMethod,
+            applied_coupon_id: appliedCoupon?.id || null,
+            applied_coupon_code: appliedCoupon?.code || null,
+            items: cartItems.map((i) => ({
+              product_id: i.product_id,
+              variant_id: i.variant_id || null,
+              quantity: i.quantity || 1,
+              unit_price: i.variant?.sale_price || i.variant?.price || i.product?.sale_price || i.product?.price || i.price || 0,
+              name: i.product?.name || i.name || "Fashion Item",
+              size: i.variant?.size || i.selectedSize || i.size || "",
+              color: i.variant?.color || i.selectedColor || i.color || "",
+            })),
+          }),
+        });
+
+        const placeData = await placeRes.json().catch(() => ({}));
+        if (!placeRes.ok || !placeData.success) {
+          throw new Error(placeData.error || "Could not place guest order. Please try again.");
+        }
+
+        generatedOrderId = placeData.orderId;
+
+        setPlacedOrder({
+          orderId: generatedOrderId,
+          orderNumber: orderNumber,
+          totals: { subtotal, discount, shipping: shippingCharge, tax, total: totalAmount },
+          paymentMethod: "cod",
+          utr: null,
+          shippingAddress: finalAddressJson,
+          items: [...cartItems],
+        });
+
+        try {
+          trackPurchase({
+            orderId: orderNumber,
+            value: totalAmount / 100,
+            currency: "INR",
+            items: cartItems.map((i) => ({
+              id: i.product_id,
+              name: i.product?.name || i.name,
+              price: (i.variant?.sale_price || i.variant?.price || i.product?.sale_price || i.product?.price || i.price || 0) / 100,
+              quantity: i.quantity || 1,
+            })),
+          });
+        } catch (_) {}
+
+        await clearCart(null);
+        setStep(2);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        setOrderLoading(false);
       }
     } catch (err) {
       console.error("Payment flow failed:", err);
@@ -952,6 +1026,50 @@ export default function CheckoutPage() {
                           <Lock className="w-3.5 h-3.5" /> SECURE CHECKOUT
                         </span>
                       </div>
+
+                      {/* Optional Guest Express Sign-In Bar */}
+                      {!user && (
+                        <div className="p-4 border border-card-border bg-[#f9f8f6] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-foreground">
+                              Checking out as Guest
+                            </p>
+                            <p className="text-[11px] text-muted-text">
+                              No account needed — or sign in with 1 tap for saved addresses.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              disabled={guestGoogleLoading}
+                              onClick={async () => {
+                                setGuestGoogleLoading(true);
+                                await signInWithGoogle();
+                                setGuestGoogleLoading(false);
+                              }}
+                              className="flex-1 sm:flex-initial px-3.5 py-2 border border-card-border bg-white hover:bg-zinc-50 text-foreground text-[10px] font-bold tracking-widest uppercase flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              {guestGoogleLoading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                              ) : (
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                                </svg>
+                              )}
+                              Google
+                            </button>
+                            <Link
+                              href="/login?redirect=/checkout"
+                              className="px-3.5 py-2 border border-card-border bg-white hover:border-foreground text-muted-text hover:text-foreground text-[10px] font-bold tracking-widest uppercase"
+                            >
+                              Sign In
+                            </Link>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Custom Saved Addresses dropdown */}
                       {user && addresses.length > 0 && (() => {
@@ -1127,6 +1245,24 @@ export default function CheckoutPage() {
                               <p className="text-accent text-[11px] tracking-wider font-medium">{formErrors.phone}</p>
                             )}
                           </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="block text-xs font-bold uppercase tracking-widest text-muted-text">
+                            Email Address (For Order Tracking) *
+                          </label>
+                          <input
+                            type="email"
+                            name="email"
+                            value={shippingDetails.email}
+                            onChange={handleInputChange}
+                            disabled={Boolean(user?.email) && selectedAddressId && selectedAddressId !== "new"}
+                            className="custom-input text-sm tracking-wide"
+                            placeholder="e.g. jane@gmail.com"
+                          />
+                          {formErrors.email && (
+                            <p className="text-accent text-[11px] tracking-wider font-medium">{formErrors.email}</p>
+                          )}
                         </div>
 
                         <div className="space-y-2">
