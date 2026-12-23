@@ -20,6 +20,7 @@ import { useCartStore } from "@/store/useCartStore";
 import { useWishlistStore } from "@/store/useWishlistStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { trackViewContent } from "@/lib/metaPixel";
+import { getProductPricing } from "@/lib/pricing";
 
 const SIZE_ORDER = {
   "XXS": 1,
@@ -215,19 +216,9 @@ export default function ProductDetailsClient({ product, relatedProducts }) {
   }, [isOutOfStock, currentVariant, product.stock_quantity]);
 
   // Memoize pricing computations
-  const { activePrice, originalPrice, displayPrice, displayOriginalPrice } = useMemo(() => {
-    const regularPrice = (currentVariant && currentVariant.price) ? currentVariant.price : product.price;
-    const salePrice = (currentVariant && currentVariant.sale_price) ? currentVariant.sale_price : product.sale_price;
-    const isOnSale = salePrice && Number(salePrice) < Number(regularPrice);
-    const active = isOnSale ? salePrice : (salePrice || regularPrice);
-    const original = isOnSale ? regularPrice : null;
-    return {
-      activePrice: active,
-      originalPrice: original,
-      displayPrice: (active / 100).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 }),
-      displayOriginalPrice: original ? (original / 100).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : null,
-    };
-  }, [currentVariant, product.price, product.sale_price]);
+  const { activePrice, originalPrice, displayPrice, displayOriginalPrice, discountPercent } = useMemo(() => {
+    return getProductPricing(product, currentVariant);
+  }, [product, currentVariant]);
 
   // Share link copy handler
   const handleShare = useCallback(() => {
@@ -595,6 +586,11 @@ export default function ProductDetailsClient({ product, relatedProducts }) {
               {displayOriginalPrice && (
                 <span className="text-sm font-semibold font-mono text-muted-text line-through ml-2">
                   ₹{displayOriginalPrice}
+                </span>
+              )}
+              {discountPercent > 0 && (
+                <span className="text-[10px] font-extrabold font-mono tracking-widest uppercase px-2 py-0.5 bg-accent/10 border border-accent/30 text-accent ml-1">
+                  {discountPercent}% OFF
                 </span>
               )}
             </div>
@@ -1045,16 +1041,11 @@ export default function ProductDetailsClient({ product, relatedProducts }) {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
             {relatedProducts.map((p) => {
               const relImages = p.images && p.images.length > 0 ? p.images : ["/Images/clothing.jpg"];
-              const relActivePrice = p.sale_price ? p.sale_price : p.price;
-              const relOriginalPrice = p.sale_price ? p.price : null;
-              const relDisplayPrice = (relActivePrice / 100).toLocaleString("en-IN", {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 2
-              });
-              const relDisplayOriginalPrice = relOriginalPrice ? (relOriginalPrice / 100).toLocaleString("en-IN", {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 2
-              }) : null;
+              const {
+                displayPrice: relDisplayPrice,
+                displayOriginalPrice: relDisplayOriginalPrice,
+                discountPercent: relDiscountPercent,
+              } = getProductPricing(p);
               
               return (
                 <div key={p.id} className="group flex flex-col bg-card-bg border border-card-border rounded-none relative overflow-hidden transition-all duration-500 hover:border-accent/40 hover:shadow-[0_10px_30px_rgba(0,0,0,0.04)]">
@@ -1081,6 +1072,11 @@ export default function ProductDetailsClient({ product, relatedProducts }) {
                       {relDisplayOriginalPrice && (
                         <span className="text-[9px] font-semibold font-mono text-muted-text line-through">
                           ₹{relDisplayOriginalPrice}
+                        </span>
+                      )}
+                      {relDiscountPercent > 0 && (
+                        <span className="text-[9px] font-extrabold font-mono tracking-wider uppercase px-1.5 py-0.5 bg-accent text-white ml-auto">
+                          {relDiscountPercent}% OFF
                         </span>
                       )}
                     </div>

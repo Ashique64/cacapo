@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { useCartStore } from "@/store/useCartStore";
 import { useWishlistStore } from "@/store/useWishlistStore";
 import { useAuthStore } from "@/store/useAuthStore";
+import { getProductPricing } from "@/lib/pricing";
 import { ShoppingBag, Heart, SlidersHorizontal, Search, ArrowUpDown, X, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import Navbar from "@/components/layout/Header/Navbar";
 import SmoothScroll from "@/components/providers/SmoothScroll";
@@ -25,18 +26,7 @@ function ProductCard({ product, index = 0, currentPage = 1 }) {
   const hasVariants = product.variants && product.variants.length > 0;
   const variantHasStock = hasVariants && product.variants.some((v) => v.stock_quantity > 0);
   const isCardOutOfStock = hasVariants ? !variantHasStock : product.stock_quantity <= 0;
-  const activePrice = product.sale_price ? product.sale_price : product.price;
-  const originalPrice = product.sale_price ? product.price : null;
-
-  const displayPrice = (activePrice / 100).toLocaleString("en-IN", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2
-  });
-
-  const displayOriginalPrice = originalPrice ? (originalPrice / 100).toLocaleString("en-IN", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2
-  }) : null;
+  const { displayPrice, displayOriginalPrice, discountPercent } = getProductPricing(product);
 
   useEffect(() => {
     if (!isHovered) {
@@ -106,12 +96,16 @@ function ProductCard({ product, index = 0, currentPage = 1 }) {
             })}
           </div>
 
-          {/* Sold Out Overlay */}
-          {isCardOutOfStock && (
+          {/* Sold Out / Discount Tag */}
+          {isCardOutOfStock ? (
             <span className="absolute top-2.5 left-2.5 bg-background/85 border border-red-500/30 text-red-500 text-[8px] font-extrabold tracking-widest px-2 py-0.5 uppercase z-10 font-mono">
               Sold Out
             </span>
-          )}
+          ) : discountPercent > 0 ? (
+            <span className="absolute top-2.5 left-2.5 bg-accent text-white text-[9px] font-extrabold tracking-widest px-2 py-0.5 uppercase z-10 font-mono">
+              {discountPercent}% OFF
+            </span>
+          ) : null}
 
           {/* Hover overlay with VIEW DETAILS — hidden on mobile, visible on hover for md+ */}
           <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-300 hidden md:flex items-end justify-center pb-5 z-10">

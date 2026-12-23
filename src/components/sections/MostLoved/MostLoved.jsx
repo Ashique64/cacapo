@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabase";
 import { useCartStore } from "@/store/useCartStore";
 import { useWishlistStore } from "@/store/useWishlistStore";
 import { useAuthStore } from "@/store/useAuthStore";
+import { getProductPricing } from "@/lib/pricing";
 
 // No local fallback mock data — loads exclusively from Supabase
 
@@ -27,18 +28,7 @@ function ProductCard({ product }) {
   const variantHasStock = hasVariants && product.variants.some((v) => v.stock_quantity > 0);
   const isCardOutOfStock = hasVariants ? !variantHasStock : product.stock_quantity <= 0;
 
-  const activePrice = product.sale_price ? product.sale_price : product.price;
-  const originalPrice = product.sale_price ? product.price : null;
-
-  const displayPrice = (activePrice / 100).toLocaleString("en-IN", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-
-  const displayOriginalPrice = originalPrice ? (originalPrice / 100).toLocaleString("en-IN", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }) : null;
+  const { displayPrice, displayOriginalPrice, discountPercent } = getProductPricing(product);
 
   useEffect(() => {
     if (!isHovered) {
@@ -111,12 +101,16 @@ function ProductCard({ product }) {
           </div>
         </Link>
 
-        {/* Sold Out Overlay */}
-        {isCardOutOfStock && (
+        {/* Sold Out / Discount Tag */}
+        {isCardOutOfStock ? (
           <span className="absolute top-4 left-4 bg-background/85 border border-red-500/30 text-red-500 text-[8px] font-extrabold tracking-widest px-2.5 py-1 uppercase z-10 font-mono">
             Sold Out
           </span>
-        )}
+        ) : discountPercent > 0 ? (
+          <span className="absolute top-4 left-4 bg-accent text-white text-[9px] font-extrabold tracking-widest px-2 py-0.5 uppercase z-10 font-mono">
+            {discountPercent}% OFF
+          </span>
+        ) : null}
 
         {/* Wishlist Button */}
         <button
@@ -192,9 +186,9 @@ export default function ProductShowcase({ initialProducts }) {
         const { data, error } = await supabase
           .from("products")
           .select(`
-            id, name, slug, price,
+            id, name, slug, price, sale_price,
             product_images(image_url, sort_order),
-            product_variants(id, size, color, price, stock_quantity)
+            product_variants(id, size, color, price, sale_price, stock_quantity)
           `)
           .eq("status", "active")
           .eq("featured", true)

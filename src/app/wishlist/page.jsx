@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { Heart, X, ArrowRight } from "lucide-react";
 import { useWishlistStore } from "@/store/useWishlistStore";
+import { getProductPricing } from "@/lib/pricing";
 import Navbar from "@/components/layout/Header/Navbar";
 import Footer from "@/components/layout/Footer/Footer";
 import SmoothScroll from "@/components/providers/SmoothScroll";
@@ -64,16 +65,7 @@ export default function WishlistPage() {
           <div className="max-w-7xl mx-auto px-6 pb-24 select-none relative z-10">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-6">
               {wishlistItems.map((product) => {
-                const activePrice = product.sale_price ? product.sale_price : product.price;
-                const originalPrice = product.sale_price ? product.price : null;
-                const displayPrice = (activePrice / 100).toLocaleString("en-IN", {
-                  minimumFractionDigits: 0,
-                  maximumFractionDigits: 2
-                });
-                const displayOriginalPrice = originalPrice ? (originalPrice / 100).toLocaleString("en-IN", {
-                  minimumFractionDigits: 0,
-                  maximumFractionDigits: 2
-                }) : null;
+                const { displayPrice, displayOriginalPrice, discountPercent } = getProductPricing(product);
                 const images = product.images && product.images.length > 0 ? product.images : ["/Images/clothing.jpg"];
 
                 return (
@@ -101,6 +93,13 @@ export default function WishlistPage() {
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
+
+                      {/* Discount Tag */}
+                      {discountPercent > 0 && (
+                        <span className="absolute top-3 left-3 bg-accent text-white text-[9px] font-extrabold tracking-widest px-2 py-0.5 uppercase z-10 font-mono">
+                          {discountPercent}% OFF
+                        </span>
+                      )}
 
                       {/* Brand Label */}
                       {product.brand && (
