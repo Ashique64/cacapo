@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
-import admin from "firebase-admin";
+import { getApps, initializeApp, cert } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { createClient } from "@supabase/supabase-js";
 
 function getFirebaseAdminApp() {
-  if (admin.apps.length > 0) return admin.apps[0];
+  const existingApps = getApps();
+  if (existingApps.length > 0) return existingApps[0];
 
   const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (serviceAccountJson) {
     const parsed = JSON.parse(serviceAccountJson);
-    return admin.initializeApp({
-      credential: admin.credential.cert(parsed),
+    return initializeApp({
+      credential: cert(parsed),
     });
   }
 
@@ -23,8 +25,8 @@ function getFirebaseAdminApp() {
     );
   }
 
-  return admin.initializeApp({
-    credential: admin.credential.cert({
+  return initializeApp({
+    credential: cert({
       projectId,
       clientEmail,
       privateKey,
@@ -45,7 +47,7 @@ export async function POST(request) {
     }
 
     const fbApp = getFirebaseAdminApp();
-    const decoded = await admin.auth(fbApp).verifyIdToken(idToken);
+    const decoded = await getAuth(fbApp).verifyIdToken(idToken);
 
     const email = decoded.email?.toLowerCase()?.trim();
     if (!email) {
